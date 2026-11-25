@@ -168,7 +168,11 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   }
 
   *handle_out = handle;
-  if (XFAILED(result)) {
+  if (result == X_STATUS_NO_SUCH_FILE || result == X_STATUS_OBJECT_NAME_NOT_FOUND) {
+    // Games probe for optional files (localized variants, title updates) all
+    // the time: debug, not a warning.
+    REXKRNL_DEBUG("[NtCreateFile] not found: path='{}' -> {:#x}", target_path, result);
+  } else if (XFAILED(result)) {
     REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x}", target_path, result);
   } else {
     REXKRNL_IMPORT_RESULT("NtCreateFile", "{:#x} handle={:#x}", result, handle);

@@ -486,18 +486,19 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
 
   // Log instance properties.
 
-  REXLOG_INFO("Vulkan instance API version {}.{}.{}. Enabled layers and extensions:",
+  REXLOG_INFO("Vulkan instance API version {}.{}.{}",
               VK_VERSION_MAJOR(vulkan_instance->api_version_),
               VK_VERSION_MINOR(vulkan_instance->api_version_),
               VK_VERSION_PATCH(vulkan_instance->api_version_));
+  REXLOG_DEBUG("Enabled Vulkan instance layers and extensions:");
   for (uint32_t enabled_layer_index = 0;
        enabled_layer_index < instance_create_info.enabledLayerCount; ++enabled_layer_index) {
-    REXLOG_INFO("* {}", instance_create_info.ppEnabledLayerNames[enabled_layer_index]);
+    REXLOG_DEBUG("* {}", instance_create_info.ppEnabledLayerNames[enabled_layer_index]);
   }
   for (uint32_t enabled_extension_index = 0;
        enabled_extension_index < instance_create_info.enabledExtensionCount;
        ++enabled_extension_index) {
-    REXLOG_INFO("* {}", instance_create_info.ppEnabledExtensionNames[enabled_extension_index]);
+    REXLOG_DEBUG("* {}", instance_create_info.ppEnabledExtensionNames[enabled_extension_index]);
   }
 
   // Create the debug messenger if requested and available.

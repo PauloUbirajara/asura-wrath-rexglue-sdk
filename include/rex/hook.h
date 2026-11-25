@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstring>
 #include <tuple>
 #include <type_traits>
@@ -48,23 +49,36 @@
 // Define a raw hook with direct ctx/base access.
 #define REX_HOOK_RAW(name) extern "C" REX_FUNC(name)
 
+// Stubs log a warning the first time they're called, debug after that
+// (games call some every frame).
+#define REX_STUB_WARN_ONCE_(...)                         \
+  do {                                                   \
+    static std::atomic<bool> rex_stub_warned_{false};    \
+    if (!rex_stub_warned_.exchange(true)) {              \
+      REXKRNL_WARN(__VA_ARGS__);                         \
+    } else {                                             \
+      REXKRNL_DEBUG(__VA_ARGS__);                        \
+    }                                                    \
+  } while (false)
+
 // Stub: logs a warning when called.
-#define REX_STUB(subroutine)              \
-  extern "C" REX_FUNC(subroutine) {       \
-    (void)base;                           \
-    REXKRNL_WARN("{} STUB", #subroutine); \
+#define REX_STUB(subroutine)                      \
+  extern "C" REX_FUNC(subroutine) {               \
+    (void)base;                                   \
+    REX_STUB_WARN_ONCE_("{} STUB", #subroutine);  \
   }
 
 #define REX_STUB_LOG(subroutine, msg)               \
   extern "C" REX_FUNC(subroutine) {                 \
     (void)base;                                     \
-    REXKRNL_WARN("{} STUB - {}", #subroutine, msg); \
+    REX_STUB_WARN_ONCE_("{} STUB - {}", #subroutine, msg); \
   }
 
 #define REX_STUB_RETURN(subroutine, value)                                                \
   extern "C" REX_FUNC(subroutine) {                                                       \
     (void)base;                                                                           \
-    REXKRNL_WARN("{} STUB - returning {:#x}", #subroutine, static_cast<uint32_t>(value)); \
+    REX_STUB_WARN_ONCE_("{} STUB - returning {:#x}", #subroutine,                          \
+                        static_cast<uint32_t>(value));                                 \
     ctx.r3.u64 = (value);                                                                 \
   }
 

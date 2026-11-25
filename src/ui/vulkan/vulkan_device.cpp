@@ -537,53 +537,56 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
         VK_VERSION_PATCH(unclamped_api_version));
   }
 
-  REXLOG_INFO("Enabled Vulkan device extensions:");
+  REXLOG_DEBUG("Enabled Vulkan device extensions:");
   for (uint32_t enabled_extension_index = 0;
        enabled_extension_index < device_create_info.enabledExtensionCount;
        ++enabled_extension_index) {
-    REXLOG_INFO("* {}", device_create_info.ppEnabledExtensionNames[enabled_extension_index]);
+    REXLOG_DEBUG("* {}", device_create_info.ppEnabledExtensionNames[enabled_extension_index]);
   }
 
-  REXLOG_INFO("Vulkan device properties and enabled features:");
+  REXLOG_DEBUG("Vulkan device properties and enabled features:");
 
   VkPhysicalDeviceFeatures enabled_features = {};
   device_create_info.pEnabledFeatures = &enabled_features;
 
 #define XE_UI_VULKAN_LIMIT(name)                     \
   device->properties_.name = properties.limits.name; \
-  REXLOG_INFO("* " #name ": {}", properties.limits.name);
+  REXLOG_DEBUG("* " #name ": {}", properties.limits.name);
 #define XE_UI_VULKAN_ENUM_LIMIT(name, type)          \
   device->properties_.name = properties.limits.name; \
-  REXLOG_INFO("* " #name ": {}", vk::to_string(vk::type(properties.limits.name)));
+  REXLOG_DEBUG("* " #name ": {}", vk::to_string(vk::type(properties.limits.name)));
 #define XE_UI_VULKAN_FEATURE(name)                    \
   enabled_features.name = supported_features.name;    \
   device->properties_.name = supported_features.name; \
   if (supported_features.name) {                      \
-    REXLOG_INFO("* " #name);                          \
+    REXLOG_DEBUG("* " #name);                          \
   }
 #define XE_UI_VULKAN_PROPERTY_2(structure, name) \
   device->properties_.name = structure.name;     \
-  REXLOG_INFO("* " #name ": {}", structure.name);
+  REXLOG_DEBUG("* " #name ": {}", structure.name);
 #define XE_UI_VULKAN_ENUM_PROPERTY_2(structure, name, type) \
   device->properties_.name = structure.name;                \
-  REXLOG_INFO("* " #name ": {}", vk::to_string(vk::type(structure.name)));
+  REXLOG_DEBUG("* " #name ": {}", vk::to_string(vk::type(structure.name)));
 #define XE_UI_VULKAN_FEATURE_2(structure, name)        \
   structure.enabled.name = structure.supported.name;   \
   device->properties_.name = structure.supported.name; \
   if (structure.supported.name) {                      \
-    REXLOG_INFO("* " #name);                           \
+    REXLOG_DEBUG("* " #name);                           \
   }
 #define XE_UI_VULKAN_FEATURE_IMPLIED(name) \
   device->properties_.name = true;         \
-  REXLOG_INFO("* " #name);
+  REXLOG_DEBUG("* " #name);
 
   if (ext_1_2_KHR_driver_properties) {
     XE_UI_VULKAN_ENUM_PROPERTY_2(properties_1_2_KHR_driver_properties, driverID, DriverId);
-    REXLOG_INFO("* driverName: {}", properties_1_2_KHR_driver_properties.driverName);
+    // The driver at info (the rest of this list is debug: Detailed logs).
+    REXLOG_INFO("Vulkan driver: {} ({})", properties_1_2_KHR_driver_properties.driverName,
+                properties_1_2_KHR_driver_properties.driverInfo);
+    REXLOG_DEBUG("* driverName: {}", properties_1_2_KHR_driver_properties.driverName);
     if (properties_1_2_KHR_driver_properties.driverInfo[0]) {
-      REXLOG_INFO("* driverInfo: {}", properties_1_2_KHR_driver_properties.driverInfo);
+      REXLOG_DEBUG("* driverInfo: {}", properties_1_2_KHR_driver_properties.driverInfo);
     }
-    REXLOG_INFO("* conformanceVersion: {}.{}.{}.{}",
+    REXLOG_DEBUG("* conformanceVersion: {}.{}.{}.{}",
                 properties_1_2_KHR_driver_properties.conformanceVersion.major,
                 properties_1_2_KHR_driver_properties.conformanceVersion.minor,
                 properties_1_2_KHR_driver_properties.conformanceVersion.subminor,
