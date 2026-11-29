@@ -75,7 +75,14 @@ bool SDLAudioDriver::Initialize() {
 
   // A 1-channel device gets the stereo fold too, then SDL collapses to mono.
   // Handing it a 6ch stream instead would use SDL's own downmix.
-  if (obtained_spec.channels <= 2) {
+  // Android reports the stream's 6 channels for a stereo speaker and its own
+  // downmix then drops the center channel (all the dialogue): always fold.
+#if defined(__ANDROID__)
+  const bool fold_to_stereo = true;
+#else
+  const bool fold_to_stereo = obtained_spec.channels <= 2;
+#endif
+  if (fold_to_stereo) {
     SDL_DestroyAudioStream(sdl_stream_);
     sdl_stream_ = nullptr;
     desired_spec.channels = 2;
