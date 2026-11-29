@@ -495,6 +495,10 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
     shm_unlink(full_path.c_str());
     return kFileMappingHandleInvalid;
   }
+  // Only the descriptor is used from here on: unlink the name now, so the
+  // memory is freed when the process exits, even after a crash or kill
+  // (otherwise it stays in /dev/shm, i.e. RAM, until reboot).
+  shm_unlink(full_path.c_str());
   return static_cast<FileMappingHandle>(ret);
 #endif
 }
