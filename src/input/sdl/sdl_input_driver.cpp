@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <chrono>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -841,10 +842,21 @@ void SDLInputDriver::UpdateXCapabilities(ControllerState& state) {
 }
 
 void SDLInputDriver::QueueControllerUpdate() {
-  // Pump SDL events to ensure controller state is up to date.
+  // Pump SDL events to ensure controller state is up to date, at most every
+  // 4 ms: games that poll in a tight loop (video playback, loading) would
+  // otherwise keep the UI thread pumping nonstop, which on phones takes a
+  // fast core from the game.
+  constexpr int64_t kMinPumpIntervalNs = 4'000'000;
+  const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch())
+                          .count();
+  if (now - last_pump_ns_.load(std::memory_order_relaxed) < kMinPumpIntervalNs) {
+    return;
+  }
   bool is_queued = false;
   sdl_pumpevents_queued_.compare_exchange_strong(is_queued, true);
   if (!is_queued) {
+    last_pump_ns_.store(now, std::memory_order_relaxed);
     attached_window_->app_context().CallInUIThread([this]() {
       SDL_PumpEvents();
       sdl_pumpevents_queued_ = false;
