@@ -39,6 +39,11 @@ class ImGuiDialog {
 
   void Draw();
 
+  // Whether the UI is repainted continuously while this dialog is open (to
+  // animate or handle input). False for passive overlays that only change
+  // with the guest output, whose frames repaint anyway.
+  virtual bool WantsContinuousPaint() const { return true; }
+
  protected:
   ImGuiDialog(ImGuiDrawer* imgui_drawer);
 
