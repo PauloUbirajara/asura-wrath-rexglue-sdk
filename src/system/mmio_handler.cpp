@@ -406,6 +406,13 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
     // clears the watch we just hit).
     // Do this under the lock so we don't introduce another race condition.
     auto lock = global_critical_region_.Acquire();
+#if !REX_PLATFORM_LINUX
+    // On Linux QueryProtect parses all of /proc/self/maps, which grows with
+    // every write-watched range: with many watches each fault cost ~0.25 ms
+    // (movie frames copied into watched textures stalled ~90 ms per frame).
+    // There the callback below covers the race instead: a page no longer
+    // watched isn't handled by TriggerCallbacks, and the recovery path
+    // restores write access from the guest page protection.
     memory::PageAccess cur_access;
     size_t page_length = memory::page_size();
     memory::QueryProtect(fault_host_address, page_length, cur_access);
@@ -414,6 +421,7 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
       // Another thread has cleared this watch. Abort.
       return true;
     }
+#endif
     // The address is not found within any range, so either a write watch or an
     // actual access violation.
     if (access_violation_callback_) {
