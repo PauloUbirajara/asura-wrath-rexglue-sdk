@@ -11,7 +11,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
+#include <string>
 
 #include <rex/assert.h>
 #include <rex/audio/conversion.h>
@@ -43,12 +45,76 @@ bool SDLAudioDriver::Initialize() {
   // Set app name for audio device identification
   SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING, "rexglue");
 
-  if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+  if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+    sdl_initialized_ = true;
+    if (OpenStream()) {
+      return true;
+    }
+  } else {
     REXAPU_ERROR("SDL_InitSubSystem(SDL_INIT_AUDIO) failed: {}", SDL_GetError());
-    return false;
   }
-  sdl_initialized_ = true;
 
+  // SDL picks one backend when audio starts and never tries the others. On
+  // Android AAudio can refuse with AAUDIO_ERROR_NO_SERVICE while OpenSL ES
+  // still works, so try every other backend before giving up.
+  const char* failed = sdl_initialized_ ? SDL_GetCurrentAudioDriver() : nullptr;
+  std::string failed_name = failed ? failed : "";
+  const int driver_count = SDL_GetNumAudioDrivers();
+  for (int i = 0; i < driver_count; ++i) {
+    const char* name = SDL_GetAudioDriver(i);
+    if (!name || failed_name == name || !std::strcmp(name, "dummy") ||
+        !std::strcmp(name, "disk")) {
+      continue;
+    }
+    if (sdl_initialized_) {
+      SDL_QuitSubSystem(SDL_INIT_AUDIO);
+      sdl_initialized_ = false;
+    }
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, name);
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+      REXAPU_WARN("audio backend '{}' did not start: {}", name, SDL_GetError());
+      continue;
+    }
+    sdl_initialized_ = true;
+    REXAPU_INFO("audio: trying backend '{}' after '{}' failed", name, failed_name);
+    if (OpenStream()) {
+      return true;
+    }
+  }
+  SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
+  if (sdl_initialized_) {
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    sdl_initialized_ = false;
+  }
+
+  // No backend works: keep the game running without sound. The game waits on
+  // the semaphore for each frame it submits, so release it at the real rate.
+  REXAPU_ERROR("audio: no output device could be opened; the game runs without sound");
+  StartSilentOutput();
+  return true;
+}
+
+void SDLAudioDriver::StartSilentOutput() {
+  silent_running_ = true;
+  silent_thread_ = std::thread([this] {
+    const auto period = std::chrono::microseconds(1000000ull * channel_samples_ / frame_frequency_);
+    auto next = std::chrono::steady_clock::now();
+    while (silent_running_) {
+      next += period;
+      std::this_thread::sleep_until(next);
+      std::unique_lock<std::mutex> guard(frames_mutex_);
+      if (frames_queued_.empty()) {
+        continue;
+      }
+      frames_unused_.push(frames_queued_.front());
+      frames_queued_.pop();
+      guard.unlock();
+      semaphore_->Release(1, nullptr);
+    }
+  });
+}
+
+bool SDLAudioDriver::OpenStream() {
   SDL_AudioSpec desired_spec = {};
   SDL_AudioSpec obtained_spec = {};
   desired_spec.freq = frame_frequency_;
@@ -65,6 +131,8 @@ bool SDLAudioDriver::Initialize() {
   SDL_AudioDeviceID sdl_device = SDL_GetAudioStreamDevice(sdl_stream_);
   if (!sdl_device) {
     REXAPU_ERROR("SDL_GetAudioStreamDevice() failed: {}", SDL_GetError());
+    SDL_DestroyAudioStream(sdl_stream_);
+    sdl_stream_ = nullptr;
     return false;
   }
 
@@ -96,6 +164,8 @@ bool SDLAudioDriver::Initialize() {
     sdl_device = SDL_GetAudioStreamDevice(sdl_stream_);
     if (!sdl_device) {
       REXAPU_ERROR("SDL_GetAudioStreamDevice() failed after stereo fallback: {}", SDL_GetError());
+      SDL_DestroyAudioStream(sdl_stream_);
+      sdl_stream_ = nullptr;
       return false;
     }
   }
@@ -104,12 +174,15 @@ bool SDLAudioDriver::Initialize() {
   // first thing worth knowing when a report says the balance is wrong on one
   // speaker setup and right on another.
   const char* device_name = SDL_GetAudioDeviceName(sdl_device);
-  REXAPU_INFO("audio endpoint '{}': {} ch, {} Hz, format 0x{:04X}; submitting {} ch",
+  REXAPU_INFO("audio backend '{}', endpoint '{}': {} ch, {} Hz, format 0x{:04X}; submitting {} ch",
+              SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?",
               device_name ? device_name : "?", obtained_spec.channels, obtained_spec.freq,
               static_cast<uint32_t>(obtained_spec.format), static_cast<int>(sdl_device_channels_));
 
   if (!SDL_ResumeAudioDevice(sdl_device)) {
     REXAPU_ERROR("SDL_ResumeAudioDevice() failed: {}", SDL_GetError());
+    SDL_DestroyAudioStream(sdl_stream_);
+    sdl_stream_ = nullptr;
     return false;
   }
 
@@ -146,6 +219,10 @@ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
 }
 
 void SDLAudioDriver::Shutdown() {
+  silent_running_ = false;
+  if (silent_thread_.joinable()) {
+    silent_thread_.join();
+  }
   if (sdl_stream_) {
     SDL_DestroyAudioStream(sdl_stream_);
     sdl_stream_ = nullptr;

@@ -11,9 +11,11 @@
 
 #pragma once
 
+#include <atomic>
 #include <mutex>
 #include <queue>
 #include <stack>
+#include <thread>
 
 #include <rex/audio/audio_driver.h>
 #include <rex/thread.h>
@@ -35,7 +37,14 @@ class SDLAudioDriver : public AudioDriver {
   static void SDLCallback(void* userdata, SDL_AudioStream* stream, int additional_amount,
                           int total_amount);
 
+  // Opens the stream on the current SDL backend; false leaves no stream.
+  bool OpenStream();
+  // Without any output device: consume frames at the real rate, no sound.
+  void StartSilentOutput();
+
   rex::thread::Semaphore* semaphore_ = nullptr;
+  std::thread silent_thread_;
+  std::atomic<bool> silent_running_ = false;
 
   SDL_AudioStream* sdl_stream_ = nullptr;
   bool sdl_initialized_ = false;
