@@ -275,6 +275,25 @@ static sem_t* RexCreateAnonymousSemaphore() {
 }
 #endif  // __APPLE__
 
+// WaitMultiple can't block on several condition variables at once, so every
+// signal also bumps a global generation and wakes the multi-waiters on one
+// shared condition variable; they recheck their handles. (They used to poll:
+// a vector allocation and a trylock round every 1 ms, per waiting thread.)
+namespace {
+std::mutex multi_wait_mutex;
+std::condition_variable multi_wait_cond;
+std::atomic<uint64_t> multi_wait_generation{0};
+std::atomic<uint32_t> multi_waiters{0};
+}  // namespace
+
+static void NotifyMultiWaiters() {
+  multi_wait_generation.fetch_add(1, std::memory_order_seq_cst);
+  if (multi_waiters.load(std::memory_order_seq_cst)) {
+    std::lock_guard<std::mutex> lock(multi_wait_mutex);
+    multi_wait_cond.notify_all();
+  }
+}
+
 class PosixConditionBase {
  public:
   PosixConditionBase() {
@@ -343,13 +362,20 @@ class PosixConditionBase {
                         ? std::chrono::steady_clock::time_point::max()
                         : start_time + timeout;
 
+    // Registered for the whole wait: a signal between the generation read and
+    // the sleep below then always reaches us (or moves the generation on).
+    multi_waiters.fetch_add(1, std::memory_order_seq_cst);
+    struct Unregister {
+      ~Unregister() { multi_waiters.fetch_sub(1, std::memory_order_seq_cst); }
+    } unregister;
+    std::vector<std::unique_lock<std::mutex>> locks;
+    locks.reserve(handles.size());
+
     while (true) {
+      const uint64_t generation = multi_wait_generation.load(std::memory_order_seq_cst);
       size_t first_signaled = std::numeric_limits<size_t>::max();
       bool condition_met = false;
       bool all_locked = true;
-
-      std::vector<std::unique_lock<std::mutex>> locks;
-      locks.reserve(handles.size());
 
       for (size_t i = 0; i < handles.size(); ++i) {
 #if REX_HAS_ROBUST_MUTEX
@@ -419,13 +445,16 @@ class PosixConditionBase {
         return std::make_pair<WaitResult, size_t>(WaitResult::kTimeout, 0);
       }
 
-      if (timeout == std::chrono::milliseconds::max()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      } else {
-        auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - now);
-        auto sleep_time = std::min(remaining, std::chrono::milliseconds(1));
-        std::this_thread::sleep_for(sleep_time);
+      // Sleep until any handle is signaled (or the timeout). The cap is a
+      // safety net for a signal path that doesn't notify.
+      auto wake = now + std::chrono::milliseconds(50);
+      if (end_time < wake) {
+        wake = end_time;
       }
+      std::unique_lock<std::mutex> lock(multi_wait_mutex);
+      multi_wait_cond.wait_until(lock, wake, [generation] {
+        return multi_wait_generation.load(std::memory_order_seq_cst) != generation;
+      });
     }
   }
 
@@ -458,6 +487,7 @@ class PosixCondition<Event> : public PosixConditionBase {
     auto lock = std::unique_lock<std::mutex>(mutex_);
     signal_ = true;
     cond_.notify_all();
+    NotifyMultiWaiters();
     return true;
   }
 
@@ -495,6 +525,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
     }
     count_ += release_count;
     cond_.notify_all();
+    NotifyMultiWaiters();
     return true;
   }
 
@@ -503,6 +534,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
   inline void post_execution() override {
     count_--;
     cond_.notify_all();
+    NotifyMultiWaiters();
   }
   uint32_t count_;
   const uint32_t maximum_count_;
@@ -527,6 +559,7 @@ class PosixCondition<Mutant> : public PosixConditionBase {
       // Free to be acquired by another thread
       if (count_ == 0) {
         cond_.notify_all();
+        NotifyMultiWaiters();
       }
       return true;
     }
@@ -559,6 +592,7 @@ class PosixCondition<Timer> : public PosixConditionBase {
     std::lock_guard<std::mutex> lock(mutex_);
     signal_ = true;
     cond_.notify_all();
+    NotifyMultiWaiters();
     return true;
   }
 
@@ -983,6 +1017,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
       exit_code_ = exit_code;
       signaled_ = true;
       cond_.notify_all();
+      NotifyMultiWaiters();
     }
     if (is_current_thread) {
       pthread_exit(reinterpret_cast<void*>(exit_code));
@@ -1458,6 +1493,7 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
     thread->handle_.exit_code_ = 0;
     thread->handle_.signaled_ = true;
     thread->handle_.cond_.notify_all();
+    NotifyMultiWaiters();
   }
 
   current_thread_ = nullptr;

@@ -188,7 +188,11 @@ static bool FindEntryForAddress(void* address, LinuxMapEntry& out_entry) {
   return false;
 }
 
-// Check if [base, base+length) is fully covered by existing mappings (no gaps)
+// Check if [base, base+length) is fully covered by existing mappings (no gaps).
+// msync fails with ENOMEM when any page in the range is unmapped, and with
+// MS_ASYNC it does nothing to anonymous memory: a few syscalls' worth, where
+// parsing /proc/self/maps (thousands of lines for the guest heaps) cost
+// milliseconds on every commit.
 static bool IsRangeFullyMapped(void* base_address, size_t length) {
   if (!base_address || length == 0)
     return false;
@@ -198,26 +202,8 @@ static bool IsRangeFullyMapped(void* base_address, size_t length) {
   if (end < begin) {  // overflow check
     return false;
   }
-
-  std::ifstream maps("/proc/self/maps");
-  if (!maps.is_open())
-    return false;
-
-  uintptr_t cursor = begin;
-  std::string line;
-  while (std::getline(maps, line)) {
-    LinuxMapEntry e;
-    if (!ParseProcMapsLine(line, e))
-      continue;
-    if (e.end <= cursor)
-      continue;
-    if (e.start > cursor)
-      return false;  // gap found
-    cursor = e.end;
-    if (cursor >= end)
-      return true;
-  }
-  return cursor >= end;
+  const uintptr_t aligned = begin & ~(uintptr_t(page_size()) - 1);
+  return msync(reinterpret_cast<void*>(aligned), end - aligned, MS_ASYNC) == 0;
 }
 
 // Convert /proc/self/maps permission chars to PageAccess
