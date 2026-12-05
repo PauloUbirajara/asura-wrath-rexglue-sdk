@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -115,6 +117,14 @@ struct XCONTENT_AGGREGATE_DATA : XCONTENT_DATA {
   }
 };
 static_assert_size(XCONTENT_AGGREGATE_DATA, 0x148);
+
+// Called after a content package is mounted, with its device path
+// ("\\Device\\Content\\N\\") and its host folder, so the app can change what
+// the game sees in it (translated files). Set before the game runs.
+using ContentMountedCallback = std::function<void(
+    const std::string& device_path, const std::filesystem::path& package_path,
+    const XCONTENT_AGGREGATE_DATA& data)>;
+void SetContentMountedCallback(ContentMountedCallback callback);
 
 class ContentPackage {
  public:

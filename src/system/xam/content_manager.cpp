@@ -38,6 +38,15 @@ static const char* kGameContentHeaderDirName = "Headers";
 
 static int content_device_id_ = 0;
 
+static ContentMountedCallback& content_mounted_callback() {
+  static ContentMountedCallback callback;
+  return callback;
+}
+
+void SetContentMountedCallback(ContentMountedCallback callback) {
+  content_mounted_callback() = std::move(callback);
+}
+
 ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view root_name,
                                const XCONTENT_AGGREGATE_DATA& data,
                                const std::filesystem::path& package_path)
@@ -51,6 +60,7 @@ ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view
   device->Initialize();
   fs->RegisterDevice(std::move(device));
   fs->RegisterSymbolicLink(root_name_ + ":", device_path_);
+  if (content_mounted_callback()) content_mounted_callback()(device_path_, package_path_, content_data_);
 }
 
 ContentPackage::~ContentPackage() {
