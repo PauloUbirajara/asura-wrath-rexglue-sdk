@@ -407,20 +407,26 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
     return nullptr;
   }
 
-  // Load instance functions.
+  // Load instance functions. Each missing one is named in the log, so a driver
+  // that lacks one can be told apart from the others.
+  auto load_instance_function = [&](const char* name) -> PFN_vkVoidFunction {
+    PFN_vkVoidFunction function = ifn.vkGetInstanceProcAddr(vulkan_instance->instance_, name);
+    if (!function) {
+      REXLOG_ERROR("Vulkan instance function {} is missing", name);
+    }
+    return function;
+  };
 
-#define XE_UI_VULKAN_FUNCTION(name)                                                            \
-  functions_loaded &=                                                                          \
-      (ifn.name = PFN_##name(ifn.vkGetInstanceProcAddr(vulkan_instance->instance_, #name))) != \
-      nullptr;
+#define XE_UI_VULKAN_FUNCTION(name) \
+  functions_loaded &= (ifn.name = PFN_##name(load_instance_function(#name))) != nullptr;
 
   // Vulkan 1.0.
 #include <rex/ui/vulkan/functions/instance_1_0.inc>
 
   // Extensions promoted to a Vulkan version supported by the instance.
-#define XE_UI_VULKAN_FUNCTION_PROMOTED(extension_name, core_name)                 \
-  functions_loaded &= (ifn.core_name = PFN_##core_name(ifn.vkGetInstanceProcAddr( \
-                           vulkan_instance->instance_, #core_name))) != nullptr;
+#define XE_UI_VULKAN_FUNCTION_PROMOTED(extension_name, core_name) \
+  functions_loaded &=                                             \
+      (ifn.core_name = PFN_##core_name(load_instance_function(#core_name))) != nullptr;
   if (vulkan_instance->api_version_ >= VK_MAKE_API_VERSION(0, 1, 1, 0)) {
 #include <rex/ui/vulkan/functions/instance_1_1_khr_get_physical_device_properties2.inc>
   }
@@ -428,9 +434,9 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
 
   // Non-promoted extensions, and extensions promoted to a Vulkan version not
   // supported by the instance.
-#define XE_UI_VULKAN_FUNCTION_PROMOTED(extension_name, core_name)                 \
-  functions_loaded &= (ifn.core_name = PFN_##core_name(ifn.vkGetInstanceProcAddr( \
-                           vulkan_instance->instance_, #extension_name))) != nullptr;
+#define XE_UI_VULKAN_FUNCTION_PROMOTED(extension_name, core_name) \
+  functions_loaded &=                                             \
+      (ifn.core_name = PFN_##core_name(load_instance_function(#extension_name))) != nullptr;
   if (vulkan_instance->api_version_ < VK_MAKE_API_VERSION(0, 1, 1, 0)) {
     if (vulkan_instance->extensions_.ext_1_1_KHR_get_physical_device_properties2) {
 #include <rex/ui/vulkan/functions/instance_1_1_khr_get_physical_device_properties2.inc>
@@ -464,12 +470,30 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
   if (vulkan_instance->extensions_.ext_KHR_surface) {
 #include <rex/ui/vulkan/functions/instance_khr_surface.inc>
   }
-  if (vulkan_instance->extensions_.ext_EXT_debug_utils) {
-#include <rex/ui/vulkan/functions/instance_ext_debug_utils.inc>
-  }
 #undef XE_UI_VULKAN_FUNCTION_PROMOTED
 
 #undef XE_UI_VULKAN_FUNCTION
+
+  // VK_EXT_debug_utils only adds debug messages and object names, so a driver
+  // that lists it without all of its functions (seen on some Android phones)
+  // goes on without it instead of failing.
+  if (vulkan_instance->extensions_.ext_EXT_debug_utils) {
+    bool debug_utils_loaded = true;
+#define XE_UI_VULKAN_FUNCTION(name)                                                            \
+  debug_utils_loaded &=                                                                        \
+      (ifn.name = PFN_##name(ifn.vkGetInstanceProcAddr(vulkan_instance->instance_, #name))) != \
+      nullptr;
+#include <rex/ui/vulkan/functions/instance_ext_debug_utils.inc>
+#undef XE_UI_VULKAN_FUNCTION
+    if (!debug_utils_loaded) {
+      REXLOG_WARN("VK_EXT_debug_utils is listed but some of its functions are missing; "
+                  "going on without it");
+      vulkan_instance->extensions_.ext_EXT_debug_utils = false;
+#define XE_UI_VULKAN_FUNCTION(name) ifn.name = nullptr;
+#include <rex/ui/vulkan/functions/instance_ext_debug_utils.inc>
+#undef XE_UI_VULKAN_FUNCTION
+    }
+  }
 
   if (!functions_loaded) {
     REXLOG_ERROR("Failed to get all Vulkan instance function pointers");

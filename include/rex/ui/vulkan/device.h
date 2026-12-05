@@ -168,6 +168,10 @@ class VulkanDevice {
     // VK_EXT_robustness2
 
     bool nullDescriptor = false;
+
+    // VK_EXT_image_compression_control
+
+    bool imageCompressionControl = false;
   };
 
   // Properties of the core API and enabled extensions, and enabled features.
@@ -195,6 +199,8 @@ class VulkanDevice {
     bool ext_EXT_custom_border_color = false;
     // Has optional features not implied by this being true.
     bool ext_EXT_robustness2 = false;
+    // Has optional features not implied by this being true.
+    bool ext_EXT_image_compression_control = false;
     // Has optional features not implied by this being true.
     bool ext_1_3_KHR_maintenance4 = false;  // #414
     // Has optional features not implied by this being true.
