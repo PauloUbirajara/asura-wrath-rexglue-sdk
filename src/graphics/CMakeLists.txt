@@ -96,7 +96,13 @@ if(REXGLUE_USE_D3D12)
         ${REXGPU_XENOS_D3D12_SOURCES})
 endif()
 
-add_library(rexgpu-xenos SHARED ${REXGPU_XENOS_SOURCES})
+if(EMSCRIPTEN)
+    # Linked into the executable on the web (rexglue_setup_target GPU_PLUGINS);
+    # only built when a target asks for it.
+    add_library(rexgpu-xenos STATIC EXCLUDE_FROM_ALL ${REXGPU_XENOS_SOURCES})
+else()
+    add_library(rexgpu-xenos SHARED ${REXGPU_XENOS_SOURCES})
+endif()
 add_library(rex::gpu-xenos ALIAS rexgpu-xenos)
 
 set_target_properties(rexgpu-xenos PROPERTIES

@@ -100,6 +100,19 @@ struct CRRegister {
     eq = !un && (left == right);
   }
 
+#if defined(__wasm__)
+  // With wasm SIMD, SIMDe's __m128 and __m128i are the same v128 type, so the
+  // two overloads below would collide. imm tells them apart: 0xF compares
+  // four floats/words (vcmp*fp, vcmp*w), 0xFFFF sixteen bytes.
+  inline void setFromMask(simde__m128 mask, int imm) noexcept {
+    int m = imm == 0xFFFF ? simde_mm_movemask_epi8(simde_mm_castps_si128(mask))
+                          : simde_mm_movemask_ps(mask);
+    lt = m == imm;
+    gt = 0;
+    eq = m == 0;
+    so = 0;
+  }
+#else
   inline void setFromMask(simde__m128 mask, int imm) noexcept {
     int m = simde_mm_movemask_ps(mask);
     lt = m == imm;
@@ -115,6 +128,7 @@ struct CRRegister {
     eq = m == 0;
     so = 0;
   }
+#endif
 };
 
 //=============================================================================

@@ -132,6 +132,27 @@ Memory::~Memory() {
 }
 
 bool Memory::Initialize() {
+#if REX_PLATFORM_WEB
+  // WebAssembly can't map one file at several addresses, so there are no
+  // physical mirrors: one block holds guest virtual 0x00000000-0x9FFFFFFF and
+  // then the 512 MB of physical memory at +0xA0000000. Guest 0xA/0xC/0xE
+  // addresses fold onto that copy (detail::PhysicalHostOffset, and
+  // REX_PHYS_HOST_OFFSET in recompiled code); the 0xC/0xE heaps get a
+  // membase that puts their pages there too.
+  mapping_base_ = static_cast<uint8_t*>(rex::memory::AllocFixed(
+      nullptr, 0xC0000000ull, rex::memory::AllocationType::kReserveCommit,
+      rex::memory::PageAccess::kReadWrite));
+  if (!mapping_base_) {
+    REXSYS_ERROR("Unable to allocate the 3 GB guest memory block.");
+    return false;
+  }
+  virtual_membase_ = mapping_base_;
+  physical_membase_ = mapping_base_ + 0xA0000000ull;
+  uint8_t* const vC0000000_membase = reinterpret_cast<uint8_t*>(
+      reinterpret_cast<uintptr_t>(physical_membase_) - 0xC0000000ull);
+  uint8_t* const vE0000000_membase = reinterpret_cast<uint8_t*>(
+      reinterpret_cast<uintptr_t>(physical_membase_) - 0xE0000000ull);
+#else
   file_name_ = fmt::format("xenia_memory_{}", chrono::Clock::QueryHostTickCount());
 
   // Create main page file-backed mapping. This is all reserved but
@@ -176,6 +197,9 @@ bool Memory::Initialize() {
 #endif
   virtual_membase_ = mapping_base_;
   physical_membase_ = mapping_base_ + 0x100000000ull;
+  uint8_t* const vC0000000_membase = virtual_membase_;
+  uint8_t* const vE0000000_membase = virtual_membase_;
+#endif  // REX_PLATFORM_WEB
 
   REXSYS_INFO("Guest memory arena mapped: virtual base 0x{:016X}, physical base 0x{:016X}",
               reinterpret_cast<uintptr_t>(virtual_membase_),
@@ -196,9 +220,9 @@ bool Memory::Initialize() {
                              0x20000000, 4096);
   heaps_.vA0000000.Initialize(this, virtual_membase_, memory::HeapType::kGuestPhysical, 0xA0000000,
                               0x20000000, 64 * 1024, &heaps_.physical);
-  heaps_.vC0000000.Initialize(this, virtual_membase_, memory::HeapType::kGuestPhysical, 0xC0000000,
+  heaps_.vC0000000.Initialize(this, vC0000000_membase, memory::HeapType::kGuestPhysical, 0xC0000000,
                               0x20000000, 16 * 1024 * 1024, &heaps_.physical);
-  heaps_.vE0000000.Initialize(this, virtual_membase_, memory::HeapType::kGuestPhysical, 0xE0000000,
+  heaps_.vE0000000.Initialize(this, vE0000000_membase, memory::HeapType::kGuestPhysical, 0xE0000000,
                               0x1FD00000, 4096, &heaps_.physical);
 
   // Protect the first and last 64kb of memory.

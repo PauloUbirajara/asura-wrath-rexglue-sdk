@@ -38,8 +38,16 @@ namespace rex::memory::detail {
 ///   - macOS arm64:    16KB granularity  -> offset
 ///   - macOS x86_64:    4KB granularity  -> no offset
 ///   - Linux (any):     4KB granularity  -> no offset (mmap handles it natively)
-constexpr u32 PhysicalHostOffset([[maybe_unused]] u32 guest_addr) noexcept {
-#if REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && defined(__aarch64__))
+///   - Web:            one copy of physical memory at membase + 0xA0000000
+///                     (wasm can't alias); 0xC/0xE fold onto it, 0xE with the
+///                     4 KB shift. Same as REX_PHYS_HOST_OFFSET (codegen pch).
+constexpr i64 PhysicalHostOffset([[maybe_unused]] u32 guest_addr) noexcept {
+#if REX_PLATFORM_WEB
+  if (guest_addr < 0xA0000000u) {
+    return 0;
+  }
+  return i64(0xA0000000u) - i64(guest_addr & 0xE0000000u) + (guest_addr >= 0xE0000000u ? 0x1000 : 0);
+#elif REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && defined(__aarch64__))
   return (guest_addr >= 0xE0000000u) ? 0x1000u : 0u;
 #else
   return 0u;
@@ -385,6 +393,11 @@ class Memory {
   // Note that the contents at the specified host address are big-endian.
   template <typename T = uint8_t*>
   inline T TranslateVirtual(uint32_t guest_address) const {
+#if REX_PLATFORM_WEB
+    // Physical mirrors fold onto one copy (detail::PhysicalHostOffset).
+    return reinterpret_cast<T>(virtual_membase_ + guest_address +
+                               detail::PhysicalHostOffset(guest_address));
+#endif
     uint8_t* host_address = virtual_membase_ + guest_address;
     const auto heap = LookupHeap(guest_address);
     if (heap) {

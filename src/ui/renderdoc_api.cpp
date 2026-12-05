@@ -16,8 +16,8 @@ namespace rex {
 namespace ui {
 
 std::unique_ptr<RenderDocAPI> RenderDocAPI::CreateIfConnected() {
-#if REX_PLATFORM_MAC
-  // The vendored RenderDoc app API header doesn't expose a macOS path.
+#if REX_PLATFORM_MAC || REX_PLATFORM_WEB
+  // The vendored RenderDoc app API header has no macOS or browser path.
   // Keep RenderDoc optional and simply report "not connected" on this platform.
   return nullptr;
 #else

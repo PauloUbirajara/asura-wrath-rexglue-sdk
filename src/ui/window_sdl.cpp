@@ -36,6 +36,8 @@
 #include <rex/ui/surface_mac.h>
 #elif REX_PLATFORM_ANDROID
 #include <rex/ui/surface_android.h>
+#elif REX_PLATFORM_WEB
+#include <rex/ui/surface_web.h>
 #else
 #include <X11/Xlib-xcb.h>
 #include <rex/ui/surface_gnulinux.h>
@@ -456,6 +458,12 @@ std::unique_ptr<Surface> WindowSDL::CreateSurfaceImpl(Surface::TypeFlags allowed
     if (native_window) {
       return std::make_unique<AndroidNativeWindowSurface>(native_window);
     }
+  }
+#elif REX_PLATFORM_WEB
+  if (allowed_types & Surface::kTypeFlag_HtmlCanvas) {
+    const char* selector = SDL_GetStringProperty(SDL_GetWindowProperties(sdl_window_),
+                                                 SDL_PROP_WINDOW_EMSCRIPTEN_CANVAS_ID_STRING, nullptr);
+    return std::make_unique<HtmlCanvasSurface>(selector && *selector ? selector : "#canvas");
   }
 #else
   SDL_PropertiesID props = SDL_GetWindowProperties(sdl_window_);

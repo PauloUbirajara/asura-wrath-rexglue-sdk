@@ -114,7 +114,10 @@ function(rex_config_postfix target)
         RELWITHDEBINFO_POSTFIX "${CMAKE_RELWITHDEBINFO_POSTFIX}")
 endfunction()
 
-if(NOT WIN32)
+if(EMSCRIPTEN)
+    # WebAssembly has no code models, and PIC would mean dynamic linking.
+    set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
+elseif(NOT WIN32)
     # Use appropriate code model based on architecture
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64" AND NOT APPLE)
         # Large code model on Linux x86_64 for linking with very large recompiled executables (35MB+).
@@ -153,7 +156,13 @@ if(APPLE AND CMAKE_OSX_ARCHITECTURES)
     list(GET CMAKE_OSX_ARCHITECTURES 0 REX_TARGET_PROCESSOR)
 endif()
 
-if(WIN32)
+if(EMSCRIPTEN)
+    # The browser (WebAssembly 64-bit, pthreads). Shares the POSIX/Linux code
+    # paths; REX_PLATFORM_WEB marks what a browser can't do (signals, page
+    # protection, ucontext, native windows).
+    set(REX_PLATFORM "web-wasm64")
+    add_compile_definitions(REX_PLATFORM_LINUX=1)
+elseif(WIN32)
     if(REX_TARGET_PROCESSOR MATCHES "AMD64|x86_64")
         set(REX_PLATFORM "win-amd64")
     elseif(REX_TARGET_PROCESSOR MATCHES "aarch64|ARM64|arm64")

@@ -358,6 +358,14 @@ bool MMIOHandler::TryDecodeLoadStore(const uint8_t* p, DecodedLoadStore& decoded
 
   return true;
 
+#elif REX_ARCH_WASM64
+  // WebAssembly never faults into a handler (no page protection, no
+  // signals): MMIO goes through the explicit REX_MM_* checks in the
+  // generated code, so there is nothing to decode.
+  (void)p;
+  (void)decoded_out;
+  return false;
+
 #else
 #error TryDecodeLoadStore not implemented for the target CPU architecture.
   return false;
@@ -482,6 +490,8 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
       assert_true(value_reg == DecodedLoadStore::kArm64ValueRegZero);
       // Register write is ignored for X31.
     }
+#elif REX_ARCH_WASM64
+    (void)value_reg;  // Unreachable: TryDecodeLoadStore fails on wasm.
 #else
 #error Register value writing not implemented for the target CPU architecture.
 #endif  // REX_ARCH
@@ -504,6 +514,8 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
         assert_true(value_reg == DecodedLoadStore::kArm64ValueRegZero);
         value = 0;
       }
+#elif REX_ARCH_WASM64
+      value = 0;  // Unreachable: TryDecodeLoadStore fails on wasm.
 #else
 #error Register value reading not implemented for the target CPU architecture.
 #endif  // REX_ARCH

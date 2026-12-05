@@ -142,6 +142,26 @@ function(rexglue_configure_target target_name)
         endforeach()
     endif()
 
+    # The browser has no dlopen: the one GPU plugin is linked in statically
+    # and LoadGpuPlugin calls its rex_gpu_create directly (gpu_plugin_loader.cpp).
+    if(EMSCRIPTEN)
+        list(LENGTH ARG_GPU_PLUGINS _plugin_count)
+        if(_plugin_count GREATER 1)
+            message(FATAL_ERROR
+                "rexglue_setup_target: the web build links one GPU plugin, got: ${ARG_GPU_PLUGINS}")
+        endif()
+        foreach(_plugin IN LISTS ARG_GPU_PLUGINS)
+            if(NOT TARGET rexgpu-${_plugin})
+                message(FATAL_ERROR "rexglue_setup_target: unknown GPU plugin '${_plugin}'")
+            endif()
+            # Whole archive: nothing references rex_gpu_create by name at link time
+            # except through the weak declaration in gpu_plugin_loader.cpp.
+            target_link_libraries(${target_name} PRIVATE
+                "$<LINK_LIBRARY:WHOLE_ARCHIVE,rexgpu-${_plugin}>")
+        endforeach()
+        set(ARG_GPU_PLUGINS "")
+    endif()
+
     # Stage requested GPU emulation plugins next to the executable. Plugins
     # are runtime-loaded (never linked), so TARGET_RUNTIME_DLLS misses them.
     foreach(_plugin IN LISTS ARG_GPU_PLUGINS)

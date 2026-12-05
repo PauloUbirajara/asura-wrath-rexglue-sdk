@@ -124,7 +124,16 @@ extern PPCFuncMapping PPCFuncMappings[];
 // Memory Access
 //=============================================================================
 
-#if REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && REX_ARCH_ARM64)
+#if REX_PLATFORM_WEB
+// One copy of physical memory at base + 0xA0000000 (wasm can't alias views):
+// 0xC/0xE addresses fold onto it, 0xE with its 4 KB shift. Must match
+// rex::memory::detail::PhysicalHostOffset (xmemory.h).
+#define REX_PHYS_HOST_OFFSET(addr)                                                     \
+  (((u32)(addr) >= 0xA0000000u)                                                        \
+       ? (int64_t(0xA0000000u) - int64_t((u32)(addr) & 0xE0000000u) +                  \
+          (((u32)(addr) >= 0xE0000000u) ? 0x1000 : 0))                                 \
+       : int64_t(0))
+#elif REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && REX_ARCH_ARM64)
 #define REX_PHYS_HOST_OFFSET(addr) (((u32)(addr) >= 0xE0000000u) ? 0x1000u : 0u)
 #else
 #define REX_PHYS_HOST_OFFSET(addr) 0u

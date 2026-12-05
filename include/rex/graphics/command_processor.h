@@ -26,6 +26,7 @@
 #include <rex/graphics/xenos.h>
 #include <rex/memory.h>
 #include <rex/memory/ring_buffer.h>
+#include <rex/platform.h>
 #include <rex/system/xthread.h>
 #include <rex/thread.h>
 #include <rex/ui/presenter.h>
@@ -139,6 +140,13 @@ class CommandProcessor {
   };
 
   void WorkerThreadMain();
+#if REX_PLATFORM_WEB
+  static void EventLoopTurnThunk(void* self);
+  void EventLoopTurn();
+  bool event_loop_setup_done_ = false;
+  bool event_loop_turn_end_requested_ = false;
+  std::atomic<bool> event_loop_stopped_{false};
+#endif
   virtual bool SetupContext() = 0;
   virtual void ShutdownContext() = 0;
 
@@ -168,6 +176,24 @@ class CommandProcessor {
   virtual void MakeCoherent();
   virtual void PrepareForWait();
   virtual void ReturnFromWait();
+
+#if REX_PLATFORM_WEB
+  // Browser: the command thread must return to its worker's event loop now
+  // and then (WebGPU flushes, presents and calls back only there), so
+  // WorkerThreadMain runs as a series of event-loop turns instead of one
+  // blocking loop. A turn executes what the ring buffer holds for a few ms.
+  enum class SetupProgress { kPending, kDone, kFailed };
+  // Called once per turn until it returns kDone or kFailed; replaces
+  // SetupContext (asynchronous WebGPU device creation).
+  virtual SetupProgress PollSetupContext() {
+    return SetupContext() ? SetupProgress::kDone : SetupProgress::kFailed;
+  }
+  // Called at the end of every turn, before returning to the event loop.
+  virtual void OnEventLoopTurnEnd() {}
+  // Ends the current turn once the executed ring buffer range is done (after
+  // a swap, so the frame gets presented).
+  void RequestEventLoopTurnEnd() { event_loop_turn_end_requested_ = true; }
+#endif
 
   uint32_t ExecutePrimaryBuffer(uint32_t start_index, uint32_t end_index);
   virtual void OnPrimaryBufferEnd() {}

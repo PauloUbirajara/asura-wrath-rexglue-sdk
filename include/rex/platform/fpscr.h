@@ -82,6 +82,29 @@ struct FPSCRPlatform {
   }
 };
 
+#elif defined(__wasm__)
+
+// WebAssembly has no floating-point control register: arithmetic always
+// rounds to nearest, keeps denormals and never traps. The guest's rounding
+// and flush bits are kept per thread so mffs reads back what mtfsf wrote,
+// but they don't change results.
+struct FPSCRPlatform {
+  // Same encoding as x86 MXCSR's RC field, shifted down: 0 nearest, 1 down,
+  // 2 up, 3 toward zero (HostToGuest in ppc/context.h expects that order).
+  static constexpr size_t RoundShift = 0;
+  static constexpr size_t RoundMaskVal = 3;
+  static constexpr size_t FlushMask = 4;
+  static constexpr size_t GuestToHost[] = {0, 3, 2, 1};
+
+  static inline u32& state() noexcept {
+    static thread_local u32 csr = 0;
+    return csr;
+  }
+  static inline u32 getcsr() noexcept { return state(); }
+  static inline void setcsr(u32 csr) noexcept { state() = csr; }
+  static inline void InitHostExceptions(u32&) noexcept {}
+};
+
 #else
 #error "Missing implementation for FPSCR."
 #endif

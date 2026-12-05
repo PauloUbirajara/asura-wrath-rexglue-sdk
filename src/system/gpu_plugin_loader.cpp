@@ -54,6 +54,40 @@ std::vector<platform::DynamicLibrary>& LoadedPlugins() {
 
 }  // namespace
 
+#if REX_PLATFORM_WEB
+
+// The web build links its one GPU plugin into the executable
+// (rexglue_setup_target), so its exports are plain functions here.
+extern "C" __attribute__((weak)) uint32_t rex_gpu_abi_version(void);
+extern "C" __attribute__((weak)) IGraphicsSystem* rex_gpu_create(uint32_t abi_version,
+                                                                 const GpuCreateInfo* info);
+
+std::unique_ptr<IGraphicsSystem> LoadGpuPlugin(std::string_view name, std::string_view backend) {
+  if (!rex_gpu_abi_version || !rex_gpu_create) {
+    REXSYS_ERROR("GPU plugin '{}' isn't linked into this build (GPU_PLUGINS in rexglue_setup_target)",
+                 name);
+    return nullptr;
+  }
+  if (rex_gpu_abi_version() != kGpuPluginAbiVersion) {
+    REXSYS_ERROR("GPU plugin '{}' has ABI version {}, host expects {}", name, rex_gpu_abi_version(),
+                 kGpuPluginAbiVersion);
+    return nullptr;
+  }
+  std::string backend_str(backend);
+  GpuCreateInfo info{};
+  info.struct_size = sizeof(GpuCreateInfo);
+  info.backend = backend_str.c_str();
+  IGraphicsSystem* graphics_system = rex_gpu_create(kGpuPluginAbiVersion, &info);
+  if (!graphics_system) {
+    REXSYS_ERROR("GPU plugin '{}' factory returned no graphics system (backend '{}')", name,
+                 backend_str);
+    return nullptr;
+  }
+  return std::unique_ptr<IGraphicsSystem>(graphics_system);
+}
+
+#else
+
 std::unique_ptr<IGraphicsSystem> LoadGpuPlugin(std::string_view name, std::string_view backend) {
   auto path = rex::filesystem::GetExecutableFolder() / PluginFileName(name);
   if (!std::filesystem::exists(path)) {
@@ -101,5 +135,7 @@ std::unique_ptr<IGraphicsSystem> LoadGpuPlugin(std::string_view name, std::strin
   REXSYS_DEBUG("GPU plugin '{}' loaded ({})", name, path.filename().string());
   return std::unique_ptr<IGraphicsSystem>(graphics_system);
 }
+
+#endif  // REX_PLATFORM_WEB
 
 }  // namespace rex::system

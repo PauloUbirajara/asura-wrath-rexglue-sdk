@@ -186,12 +186,23 @@ void EnableAffinityConfiguration() {}
 uint32_t current_thread_system_id() {
 #if defined(__APPLE__)
   return static_cast<uint32_t>(pthread_mach_thread_np(pthread_self()));
+#elif REX_PLATFORM_WEB
+  return static_cast<uint32_t>(gettid());
 #else
   return static_cast<uint32_t>(syscall(SYS_gettid));
 #endif
 }
 
+#if REX_PLATFORM_WEB
+// The browser has no cross-thread signals, so Suspend() on another thread
+// only flags it; the thread suspends itself at its next wait, sleep or yield.
+static void HonorPendingSuspend();
+#else
+static inline void HonorPendingSuspend() {}
+#endif
+
 void MaybeYield() {
+  HonorPendingSuspend();
   sched_yield();
   __sync_synchronize();
 }
@@ -201,6 +212,7 @@ void SyncMemory() {
 }
 
 void Sleep(std::chrono::microseconds duration) {
+  HonorPendingSuspend();
   timespec rqtp = DurationToTimeSpec(duration);
   timespec rmtp = {};
   auto p_rqtp = &rqtp;
@@ -218,6 +230,7 @@ void Sleep(std::chrono::microseconds duration) {
 thread_local bool alertable_state_ = false;
 bool DispatchCurrentThreadUserCallback();
 SleepResult AlertableSleep(std::chrono::microseconds duration) {
+  HonorPendingSuspend();
   alertable_state_ = true;
   auto deadline = std::chrono::steady_clock::now() + duration;
   while (true) {
@@ -778,6 +791,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
       if (pthread_equal(thread_, pthread_self())) {
         pthread_setname_np(std::string(name).c_str());
       }
+#elif REX_PLATFORM_WEB
+      (void)name;  // Web workers can't be renamed.
 #else
       pthread_setname_np(thread_, std::string(name).c_str());
 #endif
@@ -806,9 +821,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
 
   uint64_t affinity_mask() {
     WaitStarted();
-#if defined(__APPLE__)
-    // macOS doesn't expose Linux-style pthread affinity masks; report every
-    // logical processor as available.
+#if defined(__APPLE__) || REX_PLATFORM_WEB
+    // macOS and the browser don't expose Linux-style pthread affinity masks;
+    // report every logical processor as available.
     auto cpu_count = std::min<uint32_t>(logical_processor_count(), 64);
     if (cpu_count == 64) {
       return std::numeric_limits<uint64_t>::max();
@@ -837,8 +852,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
 
   void set_affinity_mask(uint64_t mask) {
     WaitStarted();
-#if defined(__APPLE__)
-    // macOS doesn't expose Linux-style pthread affinity masks; keep this a
+#if defined(__APPLE__) || REX_PLATFORM_WEB
+    // macOS and the browser don't expose Linux-style pthread affinity masks; keep this a
     // no-op so higher layers can build and run.
     (void)mask;
 #else
@@ -910,7 +925,11 @@ class PosixCondition<Thread> : public PosixConditionBase {
       return;
     }
 
-#if defined(__APPLE__) || REX_PLATFORM_ANDROID
+#if REX_PLATFORM_WEB
+    // No cross-thread signals in the browser. The signal was only a wakeup
+    // hint: alertable waits poll this queue every kAlertablePollSlice anyway.
+    int result = 0;
+#elif defined(__APPLE__) || REX_PLATFORM_ANDROID
     // macOS has no sigqueue/pthread_sigqueue; pthread_kill delivers the signal
     // without the sigval payload (the handler doesn't use it). On Android,
     // sigqueue takes a process id, so a thread id there could wake any thread.
@@ -989,9 +1008,23 @@ class PosixCondition<Thread> : public PosixConditionBase {
       return true;
     }
 
+#if REX_PLATFORM_WEB
+    suspend_pending_.store(true, std::memory_order_release);
+    return true;
+#else
     int result = pthread_kill(thread_, GetSystemSignal(SignalType::kThreadSuspend));
     return result == 0;
+#endif
   }
+
+#if REX_PLATFORM_WEB
+  // Called by the thread itself: what the suspend signal handler does natively.
+  void HonorPendingSuspend() {
+    if (suspend_pending_.exchange(false, std::memory_order_acq_rel)) {
+      WaitSuspended();
+    }
+  }
+#endif
 
   void Terminate(int exit_code) {
     bool is_current_thread = pthread_self() == thread_;
@@ -1071,6 +1104,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
   }
   pthread_t thread_;
   bool signaled_;
+#if REX_PLATFORM_WEB
+  std::atomic<bool> suspend_pending_{false};  // Suspend() from another thread
+#endif
   bool joined_ = false;  // post_execution done; protected by mutex_
   int exit_code_;
   State state_;             // Protected by state_mutex_
@@ -1199,6 +1235,7 @@ template <>
 PosixConditionHandle<Thread>::PosixConditionHandle(pthread_t thread) : handle_(thread) {}
 
 WaitResult Wait(WaitHandle* wait_handle, bool is_alertable, std::chrono::milliseconds timeout) {
+  HonorPendingSuspend();
   auto posix_wait_handle = dynamic_cast<PosixWaitHandle*>(wait_handle);
   if (posix_wait_handle == nullptr) {
     return WaitResult::kFailed;
@@ -1226,6 +1263,7 @@ WaitResult Wait(WaitHandle* wait_handle, bool is_alertable, std::chrono::millise
 
 WaitResult SignalAndWait(WaitHandle* wait_handle_to_signal, WaitHandle* wait_handle_to_wait_on,
                          bool is_alertable, std::chrono::milliseconds timeout) {
+  HonorPendingSuspend();
   auto result = WaitResult::kFailed;
   auto posix_wait_handle_to_signal = dynamic_cast<PosixWaitHandle*>(wait_handle_to_signal);
   auto posix_wait_handle_to_wait_on = dynamic_cast<PosixWaitHandle*>(wait_handle_to_wait_on);
@@ -1259,6 +1297,7 @@ WaitResult SignalAndWait(WaitHandle* wait_handle_to_signal, WaitHandle* wait_han
 std::pair<WaitResult, size_t> WaitMultiple(WaitHandle* wait_handles[], size_t wait_handle_count,
                                            bool wait_all, bool is_alertable,
                                            std::chrono::milliseconds timeout) {
+  HonorPendingSuspend();
   std::vector<PosixConditionBase*> conditions;
   conditions.reserve(wait_handle_count);
   for (size_t i = 0u; i < wait_handle_count; ++i) {
@@ -1438,12 +1477,25 @@ class PosixThread : public PosixConditionHandle<Thread> {
   void Terminate(int exit_code) override { handle_.Terminate(exit_code); }
 
   void WaitSuspended() { handle_.WaitSuspended(); }
+#if REX_PLATFORM_WEB
+  void HonorPendingSuspend() { handle_.HonorPendingSuspend(); }
+#endif
 };
 
 thread_local PosixThread* current_thread_ = nullptr;
 
+#if REX_PLATFORM_WEB
+static void HonorPendingSuspend() {
+  if (current_thread_) {
+    current_thread_->HonorPendingSuspend();
+  }
+}
+#endif
+
 void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
-#if !REX_PLATFORM_ANDROID
+  // Emscripten has deferred cancellation only: Terminate() from another
+  // thread takes effect at the target's next cancellation point (a wait).
+#if !REX_PLATFORM_ANDROID && !REX_PLATFORM_WEB
   if (pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, nullptr) != 0) {
     assert_always();
   }
@@ -1556,6 +1608,8 @@ void Thread::Exit(int exit_code) {
 void set_current_thread_name(const std::string_view name) {
 #if defined(__APPLE__)
   pthread_setname_np(std::string(name).c_str());
+#elif REX_PLATFORM_WEB
+  (void)name;  // Web workers can't be renamed.
 #else
   pthread_setname_np(pthread_self(), std::string(name).c_str());
 #endif

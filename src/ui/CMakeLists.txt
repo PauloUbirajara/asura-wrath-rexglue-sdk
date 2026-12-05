@@ -76,6 +76,10 @@ elseif(ANDROID)
     set(REXUI_PLATFORM_SOURCES
         surface_android.cpp
     )
+elseif(EMSCRIPTEN)
+    set(REXUI_PLATFORM_SOURCES
+        surface_web.cpp
+    )
 else()
     set(REXUI_PLATFORM_SOURCES
         surface_gnulinux.cpp
@@ -153,6 +157,8 @@ endif()
 if(ANDROID)
     # ANativeWindow
     target_link_libraries(rexui PUBLIC android)
+elseif(EMSCRIPTEN)
+    # No X11/Wayland: SDL draws into an HTML canvas.
 elseif(UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(X11_XCB REQUIRED x11-xcb)

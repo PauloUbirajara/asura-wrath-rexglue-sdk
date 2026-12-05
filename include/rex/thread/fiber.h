@@ -14,7 +14,9 @@
 #include <rex/platform.h>
 #include <cstddef>
 
-#if REX_PLATFORM_ANDROID
+#if REX_PLATFORM_WEB
+// WebAssembly can't switch stacks without Asyncify (fiber_web.cpp).
+#elif REX_PLATFORM_ANDROID
 // Bionic has no ucontext switching: fiber_android.cpp switches stacks.
 #include <cstdint>
 #include <vector>
@@ -59,6 +61,8 @@ struct Fiber {
 
 #if REX_PLATFORM_WIN32
   void* handle_ = nullptr;
+  bool is_thread_fiber_ = false;
+#elif REX_PLATFORM_WEB
   bool is_thread_fiber_ = false;
 #elif REX_PLATFORM_ANDROID
   void* sp_ = nullptr;  // saved stack pointer (callee-saved registers above it)

@@ -84,6 +84,8 @@ elseif(UNIX)
             message(FATAL_ERROR "Android ABI ${CMAKE_ANDROID_ARCH_ABI} is not supported (64-bit only)")
         endif()
         target_sources(rexcore PRIVATE fiber_android.cpp ${REX_FIBER_ARCH_SOURCE} filesystem_android.cpp)
+    elseif(EMSCRIPTEN)
+        target_sources(rexcore PRIVATE fiber_web.cpp)
     endif()
 endif()
 

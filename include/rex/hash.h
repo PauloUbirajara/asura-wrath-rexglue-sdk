@@ -25,6 +25,12 @@
 // while the dispatch writes the result (multiple pointers without any
 // synchronization) to XXH_g_dispatch at the first call.
 
+#if defined(__wasm_simd128__)
+// xxHash uses NEON through Emscripten's <arm_neon.h> (SIMDe) on wasm SIMD,
+// and would include it inside its extern "C" block under XXH_INLINE_ALL,
+// where the C++ templates in <emscripten.h> don't compile. Include it first.
+#include <arm_neon.h>
+#endif
 #include <xxhash.h>
 
 namespace rex {

@@ -32,6 +32,11 @@
 #define REX_PLATFORM_MAC 1
 #elif defined(WIN32) || defined(_WIN32)
 #define REX_PLATFORM_WIN32 1
+#elif defined(__EMSCRIPTEN__)
+// The browser: POSIX-like (Linux code paths) without signals, page
+// protection or native windows; REX_PLATFORM_WEB marks the differences.
+#define REX_PLATFORM_WEB 1
+#define REX_PLATFORM_LINUX 1
 #elif defined(__ANDROID__)
 #define REX_PLATFORM_ANDROID 1
 #define REX_PLATFORM_LINUX 1
@@ -59,6 +64,9 @@
 #ifndef REX_PLATFORM_LINUX
 #define REX_PLATFORM_LINUX 0
 #endif
+#ifndef REX_PLATFORM_WEB
+#define REX_PLATFORM_WEB 0
+#endif
 
 #if defined(__clang__)
 #define REX_COMPILER_CLANG 1
@@ -82,6 +90,10 @@
 #error Rex is not supported on 32-bit platforms.
 #elif defined(_M_PPC) || defined(__powerpc__)
 #define REX_ARCH_PPC 1
+#elif defined(__wasm64__)
+#define REX_ARCH_WASM64 1
+#elif defined(__wasm32__)
+#error Rex needs 64-bit WebAssembly (-sMEMORY64=1).
 #endif
 
 #if REX_PLATFORM_WIN32

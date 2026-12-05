@@ -110,12 +110,26 @@ void AndroidShutdown() {
 }
 #endif
 
+#if REX_PLATFORM_WEB
+// WebAssembly linear memory has no pages to map or protect. The guest arena
+// is one block of it (Memory::Initialize), always readable and writable; the
+// functions below keep the heaps' bookkeeping working and do nothing else.
+// 64 KB granularity, as on Windows: the 0xE0000000 heap then gets its 4 KB
+// host offset (PhysicalHeap::Initialize), matching PhysicalHostOffset.
+size_t page_size() {
+  return 4096;
+}
+size_t allocation_granularity() {
+  return 64 * 1024;
+}
+#else
 size_t page_size() {
   return getpagesize();
 }
 size_t allocation_granularity() {
   return page_size();
 }
+#endif
 
 uint32_t ToPosixProtectFlags(PageAccess access) {
   switch (access) {
@@ -224,6 +238,24 @@ static PageAccess PermsToPageAccess(const char perms[5]) {
 
 void* AllocFixed(void* base_address, size_t length, AllocationType allocation_type,
                  PageAccess access) {
+#if REX_PLATFORM_WEB
+  (void)allocation_type;
+  (void)access;
+  if (base_address) {
+    return base_address;  // Inside the guest arena: already there.
+  }
+  // A new block (the guest arena itself): fresh linear memory from sbrk is
+  // zero and isn't touched, so the browser commits pages only when used
+  // (malloc's mmap path would memset all of it).
+  const size_t granularity = allocation_granularity();
+  auto current = reinterpret_cast<uintptr_t>(sbrk(0));
+  size_t pad = (granularity - (current % granularity)) % granularity;
+  void* block = sbrk(static_cast<intptr_t>(pad + length));
+  if (block == reinterpret_cast<void*>(-1)) {
+    return nullptr;
+  }
+  return reinterpret_cast<uint8_t*>(block) + pad;
+#endif
   // Emulates Windows VirtualAlloc behavior:
   // - Reserve: create PROT_NONE mapping to hold address space
   // - Commit on existing reservation: mprotect to enable access (EEXIST path)
@@ -312,6 +344,12 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
 }
 
 bool DeallocFixed(void* base_address, size_t length, DeallocationType deallocation_type) {
+#if REX_PLATFORM_WEB
+  (void)base_address;
+  (void)length;
+  (void)deallocation_type;
+  return true;  // Arena memory stays; see AllocFixed.
+#endif
   switch (deallocation_type) {
     case DeallocationType::kDecommit: {
       // Decommit: remove access first, then release physical pages
@@ -337,6 +375,18 @@ bool Protect(void* base_address, size_t length, PageAccess access, PageAccess* o
   if (out_old_access) {
     *out_old_access = PageAccess::kNoAccess;
   }
+#if REX_PLATFORM_WEB
+  // No page protection: every page stays read/write. Write watches built on
+  // this (physical memory invalidation) don't fire; callers that need them
+  // must check the data themselves on the web.
+  (void)base_address;
+  (void)length;
+  (void)access;
+  if (out_old_access) {
+    *out_old_access = PageAccess::kReadWrite;
+  }
+  return true;
+#endif
 
 #if REX_PLATFORM_MAC
   // mprotect doesn't report the previous protection. Query the Mach region
@@ -369,7 +419,12 @@ bool Protect(void* base_address, size_t length, PageAccess access, PageAccess* o
 }
 
 bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
-#if REX_PLATFORM_MAC
+#if REX_PLATFORM_WEB
+  (void)base_address;
+  length = page_size();
+  access_out = PageAccess::kReadWrite;
+  return true;
+#elif REX_PLATFORM_MAC
   mach_vm_address_t address = reinterpret_cast<mach_vm_address_t>(base_address);
   mach_vm_size_t region_size = 0;
   vm_region_basic_info_data_64_t info;

@@ -17,6 +17,12 @@
 
 #include <fmt/format.h>
 
+#include <rex/platform.h>
+#if REX_PLATFORM_WEB
+#include <emscripten/emscripten.h>
+#include <emscripten/eventloop.h>
+#endif
+
 #include <rex/cvar.h>
 #include <rex/dbg.h>
 #include <rex/perf/counter.h>
@@ -150,7 +156,15 @@ bool CommandProcessor::Initialize() {
 void CommandProcessor::Shutdown() {
   worker_running_ = false;
   write_ptr_index_event_->Set();
+#if REX_PLATFORM_WEB
+  // The thread unwound into its event loop (EventLoopTurn) and never returns
+  // to the thread function: wait for its last turn instead.
+  for (int i = 0; i < 2000 && !event_loop_stopped_.load(); ++i) {
+    rex::thread::Sleep(std::chrono::milliseconds(1));
+  }
+#else
   worker_thread_->Wait(0, 0, 0, nullptr);
+#endif
   worker_thread_.reset();
 }
 
@@ -197,6 +211,73 @@ void CommandProcessor::SetDesiredSwapPostEffect(SwapPostEffect swap_post_effect)
   CallInThread([this, swap_post_effect]() { swap_post_effect_actual_ = swap_post_effect; });
 }
 
+#if REX_PLATFORM_WEB
+void CommandProcessor::WorkerThreadMain() {
+  // Run as event-loop turns from here on: unwinds this thread's stack (no
+  // destructors run) and keeps its worker alive for the scheduled turns.
+  emscripten_set_immediate(&CommandProcessor::EventLoopTurnThunk, this);
+  emscripten_exit_with_live_runtime();
+}
+
+void CommandProcessor::EventLoopTurnThunk(void* self) {
+  static_cast<CommandProcessor*>(self)->EventLoopTurn();
+}
+
+void CommandProcessor::EventLoopTurn() {
+  if (!event_loop_setup_done_) {
+    switch (PollSetupContext()) {
+      case SetupProgress::kPending:
+        emscripten_set_timeout(&CommandProcessor::EventLoopTurnThunk, 1.0, this);
+        return;
+      case SetupProgress::kFailed:
+        rex::FatalError("Unable to setup command processor internal state");
+        return;
+      case SetupProgress::kDone:
+        event_loop_setup_done_ = true;
+        break;
+    }
+  }
+  if (!worker_running_) {
+    ShutdownContext();
+    event_loop_stopped_ = true;
+    return;
+  }
+
+  const auto turn_start = std::chrono::steady_clock::now();
+  bool idle = false;
+  event_loop_turn_end_requested_ = false;
+  while (worker_running_) {
+    while (!pending_fns_.empty()) {
+      auto fn = std::move(pending_fns_.front());
+      pending_fns_.pop();
+      fn();
+    }
+    uint32_t write_ptr_index = write_ptr_index_.load();
+    if (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index) {
+      idle = true;
+      break;
+    }
+    read_ptr_index_ = ExecutePrimaryBuffer(read_ptr_index_, write_ptr_index);
+    if (read_ptr_writeback_ptr_) {
+      memory::store_and_swap<uint32_t>(memory_->TranslatePhysical(read_ptr_writeback_ptr_),
+                                       read_ptr_index_);
+    }
+    if (event_loop_turn_end_requested_ ||
+        std::chrono::steady_clock::now() - turn_start > std::chrono::milliseconds(8)) {
+      break;
+    }
+  }
+  if (idle) PrepareForWait();
+  OnEventLoopTurnEnd();
+  if (idle) ReturnFromWait();
+  // Idle: look again shortly (the guest's CPU threads fill the ring buffer).
+  if (idle) {
+    emscripten_set_timeout(&CommandProcessor::EventLoopTurnThunk, 1.0, this);
+  } else {
+    emscripten_set_immediate(&CommandProcessor::EventLoopTurnThunk, this);
+  }
+}
+#else
 void CommandProcessor::WorkerThreadMain() {
   if (!SetupContext()) {
     rex::FatalError("Unable to setup command processor internal state");
@@ -254,6 +335,7 @@ void CommandProcessor::WorkerThreadMain() {
 
   ShutdownContext();
 }
+#endif  // REX_PLATFORM_WEB
 
 void CommandProcessor::Pause() {
   if (paused_) {
