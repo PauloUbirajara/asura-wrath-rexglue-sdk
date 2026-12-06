@@ -130,6 +130,8 @@ std::optional<AchievementInfo> AchievementManager::FindAchievement(uint32_t id) 
 AchievementUnlockResult AchievementManager::UnlockAchievement(
     uint32_t id, AchievementNotification notification) {
   AchievementEvent event;
+  bool inserted = false;
+  std::vector<AchievementRequestCallback> requests;
   {
     std::lock_guard lock(mutex_);
     auto info = std::find_if(achievements_.begin(), achievements_.end(),
@@ -140,16 +142,27 @@ AchievementUnlockResult AchievementManager::UnlockAchievement(
     }
 
     uint64_t filetime = CurrentFileTime();
-    auto [it, inserted] = unlocked_achievements_.emplace(id, filetime);
-    if (!inserted) {
-      return AchievementUnlockResult::kAlreadyUnlocked;
-    }
+    auto [it, added] = unlocked_achievements_.emplace(id, filetime);
+    inserted = added;
     event = {*info, it->second};
+    for (const auto& [handle, callback] : request_callbacks_) {
+      (void)handle;
+      requests.push_back(callback);
+    }
+  }
+  if (!inserted) {
+    for (const auto& callback : requests) {
+      callback(event, false);
+    }
+    return AchievementUnlockResult::kAlreadyUnlocked;
   }
 
   REXSYS_INFO("Achievement unlocked: {:08X}", id);
   SaveUnlockState();
   DispatchCallbacks(unlock_callbacks_, event);
+  for (const auto& callback : requests) {
+    callback(event, true);
+  }
   if (notification == AchievementNotification::kShow) {
     DispatchCallbacks(notification_callbacks_, event);
   }
@@ -204,10 +217,22 @@ AchievementListenerHandle AchievementManager::RegisterNotificationCallback(
   return handle;
 }
 
+AchievementListenerHandle AchievementManager::RegisterRequestCallback(
+    AchievementRequestCallback callback) {
+  if (!callback) {
+    return 0;
+  }
+  std::lock_guard lock(mutex_);
+  AchievementListenerHandle handle = next_listener_handle_++;
+  request_callbacks_.emplace(handle, std::move(callback));
+  return handle;
+}
+
 void AchievementManager::UnregisterCallback(AchievementListenerHandle handle) {
   std::lock_guard lock(mutex_);
   unlock_callbacks_.erase(handle);
   notification_callbacks_.erase(handle);
+  request_callbacks_.erase(handle);
 }
 
 void AchievementManager::SetUnlockSavePath(std::filesystem::path path) {

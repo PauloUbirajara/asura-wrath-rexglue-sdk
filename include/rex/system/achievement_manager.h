@@ -41,6 +41,10 @@ enum class AchievementUnlockResult {
 
 using AchievementListenerHandle = uint64_t;
 using AchievementCallback = std::function<void(const AchievementEvent&)>;
+// Every unlock request for a known achievement, one already unlocked too
+// (newly_unlocked false), for a record a title keeps of its own.
+using AchievementRequestCallback =
+    std::function<void(const AchievementEvent&, bool newly_unlocked)>;
 
 class AchievementManager {
  public:
@@ -68,6 +72,7 @@ class AchievementManager {
 
   AchievementListenerHandle RegisterUnlockCallback(AchievementCallback callback);
   AchievementListenerHandle RegisterNotificationCallback(AchievementCallback callback);
+  AchievementListenerHandle RegisterRequestCallback(AchievementRequestCallback callback);
   void UnregisterCallback(AchievementListenerHandle handle);
 
   void SetUnlockSavePath(std::filesystem::path path);
@@ -88,6 +93,7 @@ class AchievementManager {
   std::filesystem::path unlock_save_path_;
   std::unordered_map<AchievementListenerHandle, AchievementCallback> unlock_callbacks_;
   std::unordered_map<AchievementListenerHandle, AchievementCallback> notification_callbacks_;
+  std::unordered_map<AchievementListenerHandle, AchievementRequestCallback> request_callbacks_;
   AchievementListenerHandle next_listener_handle_ = 1;
 };
 
