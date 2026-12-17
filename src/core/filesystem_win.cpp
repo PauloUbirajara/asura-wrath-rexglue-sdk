@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <algorithm>
 #include <string>
 
 #include <io.h>
@@ -122,13 +123,22 @@ class Win32FileHandle : public FileHandle {
   bool Read(size_t file_offset, void* buffer, size_t buffer_length,
             size_t* out_bytes_read) override {
     *out_bytes_read = 0;
-    OVERLAPPED overlapped;
-    overlapped.Pointer = (PVOID)file_offset;
-    overlapped.hEvent = NULL;
-    DWORD bytes_read = 0;
-    BOOL read = ReadFile(handle_, buffer, (DWORD)buffer_length, &bytes_read, &overlapped);
-    if (read) {
-      *out_bytes_read = bytes_read;
+    // Keep reading until the buffer is full or the end of the file: a read
+    // may return fewer bytes than asked.
+    size_t done = 0;
+    BOOL read = TRUE;
+    while (done < buffer_length) {
+      OVERLAPPED overlapped{};
+      overlapped.Pointer = (PVOID)(file_offset + done);
+      DWORD bytes_read = 0;
+      read = ReadFile(handle_, static_cast<uint8_t*>(buffer) + done,
+                      (DWORD)std::min<size_t>(buffer_length - done, 0x80000000u), &bytes_read,
+                      &overlapped);
+      if (!read || bytes_read == 0) break;
+      done += bytes_read;
+    }
+    *out_bytes_read = done;
+    if (read || done) {
       return true;
     } else {
       if (GetLastError() == ERROR_NOACCESS) {

@@ -13,6 +13,7 @@
 #include <dlfcn.h>  // dladdr: GetExecutablePath
 #endif
 #include <assert.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -201,12 +202,22 @@ class PosixFileHandle : public FileHandle {
   }
   bool Read(size_t file_offset, void* buffer, size_t buffer_length,
             size_t* out_bytes_read) override {
-    ssize_t out = pread(handle_, buffer, buffer_length, file_offset);
-    if (out < 0) {
-      *out_bytes_read = 0;
-      return false;
+    // pread may return fewer bytes than asked before the end of the file
+    // (FUSE storage such as Android's /storage/emulated/0) or fail with EINTR
+    // when a signal arrives: keep reading until the buffer is full or EOF.
+    size_t done = 0;
+    while (done < buffer_length) {
+      ssize_t out = pread(handle_, static_cast<uint8_t*>(buffer) + done, buffer_length - done,
+                          static_cast<off_t>(file_offset + done));
+      if (out < 0) {
+        if (errno == EINTR) continue;
+        *out_bytes_read = done;
+        return done != 0;
+      }
+      if (out == 0) break;  // end of file
+      done += static_cast<size_t>(out);
     }
-    *out_bytes_read = static_cast<size_t>(out);
+    *out_bytes_read = done;
     return true;
   }
   bool Write(size_t file_offset, const void* buffer, size_t buffer_length,

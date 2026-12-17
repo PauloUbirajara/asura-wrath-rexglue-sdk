@@ -19,6 +19,7 @@
 #include <rex/system/xfile.h>
 #include <rex/thread/mutex.h>
 
+#include <atomic>
 #include <span>
 
 namespace rex::system {
@@ -109,6 +110,14 @@ X_STATUS XFile::Read(uint32_t buffer_guest_address, uint32_t buffer_length, uint
                       notify_completion);
 }
 
+namespace {
+std::atomic<XFile::ReadObserver> g_read_observer{nullptr};
+}  // namespace
+
+void XFile::SetReadObserver(ReadObserver observer) {
+  g_read_observer.store(observer, std::memory_order_release);
+}
+
 X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_length,
                              uint64_t byte_offset, uint32_t* out_bytes_read, uint32_t apc_context,
                              bool notify_completion) {
@@ -182,6 +191,10 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
 
   if (out_bytes_read) {
     *out_bytes_read = uint32_t(bytes_read);
+  }
+
+  if (ReadObserver observer = g_read_observer.load(std::memory_order_acquire)) {
+    observer(*this, buffer_guest_address, buffer_length, byte_offset, bytes_read, result);
   }
 
   if (notify_completion) {

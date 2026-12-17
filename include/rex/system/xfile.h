@@ -96,6 +96,14 @@ class XFile : public XObject {
   X_STATUS ReadScatter(uint32_t segments_guest_address, uint32_t length, uint64_t byte_offset,
                        uint32_t* out_bytes_read, uint32_t apc_context);
 
+  // Called after every guest read of a file (on the reading thread), for
+  // diagnostics: the guest buffer, the requested length and offset, the bytes
+  // actually read and the result. One observer; nullptr removes it.
+  using ReadObserver = void (*)(const XFile& file, uint32_t buffer_guest_address,
+                                uint32_t buffer_length, uint64_t byte_offset, size_t bytes_read,
+                                X_STATUS result);
+  static void SetReadObserver(ReadObserver observer);
+
   X_STATUS Write(uint32_t buffer_guess_address, uint32_t buffer_length, uint64_t byte_offset,
                  uint32_t* out_bytes_written, uint32_t apc_context);
 
