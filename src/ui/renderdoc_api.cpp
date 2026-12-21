@@ -10,7 +10,14 @@
  */
 
 #include <rex/logging.h>
+#include <rex/platform.h>
 #include <rex/ui/renderdoc_api.h>
+
+#if REX_PLATFORM_WIN32
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 namespace rex {
 namespace ui {
@@ -25,9 +32,18 @@ std::unique_ptr<RenderDocAPI> RenderDocAPI::CreateIfConnected() {
 
   pRENDERDOC_GetAPI get_api = nullptr;
 
-  // Try to load the RenderDoc library. If RenderDoc is attached, the library
-  // should already be loaded into the process and this will increment the
-  // reference count. If not attached, the load will fail and we return nullptr.
+  // Only when RenderDoc is attached: its library is then already in the
+  // process. Loading it otherwise (installed but not attached, as on some
+  // Steam Decks) would inject RenderDoc, with its capture overlay and cost.
+#if REX_PLATFORM_WIN32
+  if (!GetModuleHandleA(platform::lib_names::kRenderDoc)) return nullptr;
+#else
+  if (void* loaded = dlopen(platform::lib_names::kRenderDoc, RTLD_NOW | RTLD_NOLOAD)) {
+    dlclose(loaded);
+  } else {
+    return nullptr;
+  }
+#endif
   if (!renderdoc_api->library_.Load(platform::lib_names::kRenderDoc)) {
     return nullptr;
   }
