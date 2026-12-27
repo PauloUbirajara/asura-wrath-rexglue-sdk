@@ -202,6 +202,16 @@ uint32_t Clock::ScaleGuestDurationMillis(uint32_t guest_ms) {
   return static_cast<uint32_t>(std::min(scaled_ms, max));
 }
 
+uint64_t Clock::ScaleGuestDurationMicros(uint64_t guest_us) {
+  if (REXCVAR_GET(clock_no_scaling) || !guest_us) {
+    return guest_us;
+  }
+  const double scaled = double(guest_us) * guest_time_scalar_;
+  return scaled >= double(std::numeric_limits<uint64_t>::max())
+             ? std::numeric_limits<uint64_t>::max()
+             : uint64_t(scaled);
+}
+
 int64_t Clock::ScaleGuestDurationFileTime(int64_t guest_file_time) {
   if (REXCVAR_GET(clock_no_scaling)) {
     return static_cast<uint64_t>(guest_file_time);

@@ -10,6 +10,8 @@
  */
 
 #include <vector>
+#include <algorithm>
+#include <limits>
 
 #include <rex/chrono/clock.h>
 #include <rex/stream.h>
@@ -187,17 +189,21 @@ void XObject::SetAttributes(uint32_t obj_attributes_ptr) {
 }
 
 uint32_t XObject::TimeoutTicksToMs(int64_t timeout_ticks) {
+  // Rounded up: a timeout under 1 ms became 0, a poll, so a guest wait loop
+  // with a short timeout spun instead of waiting.
+  int64_t relative_ticks;
   if (timeout_ticks > 0) {
-    // Absolute time, based on January 1, 1601.
-    // TODO(benvanik): convert time to relative time.
-    assert_always();
-    return 0;
-  } else if (timeout_ticks < 0) {
-    // Relative time.
-    return (uint32_t)(-timeout_ticks / 10000);  // Ticks -> MS
+    // Absolute time (FILETIME, from January 1, 1601): the time left until it.
+    relative_ticks = timeout_ticks - int64_t(chrono::Clock::QueryGuestSystemTime());
   } else {
+    // Relative time (INT64_MIN, the longest, can't be negated).
+    relative_ticks = timeout_ticks == INT64_MIN ? INT64_MAX : -timeout_ticks;
+  }
+  if (relative_ticks <= 0) {
     return 0;
   }
+  const uint64_t ms = (uint64_t(relative_ticks) + 9999) / 10000;  // ticks -> ms
+  return uint32_t(std::min<uint64_t>(ms, std::numeric_limits<uint32_t>::max()));
 }
 
 X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t alertable,

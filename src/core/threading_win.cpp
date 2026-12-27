@@ -13,6 +13,8 @@ static_assert(REX_PLATFORM_WIN32, "This file is Windows-only");
 
 #include "platform_win.h"
 
+#include <algorithm>
+
 #include <spdlog/spdlog.h>
 
 #include <rex/assert.h>
@@ -93,16 +95,52 @@ void SyncMemory() {
   MemoryBarrier();
 }
 
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+
+namespace {
+
+// ::Sleep counts whole milliseconds, so a sleep under 1 ms became Sleep(0),
+// a bare yield: a guest thread sleeping briefly in a loop spun a core at
+// 100%. A high-resolution waitable timer (Windows 10 1803+) sleeps for the
+// time asked; without one, sub-millisecond sleeps round up to 1 ms.
+struct SleepTimer {
+  HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                         TIMER_ALL_ACCESS);
+  ~SleepTimer() {
+    if (handle) CloseHandle(handle);
+  }
+};
+
+// Waits `duration` (at least 100 us); returns the wait's result.
+DWORD SleepFor(std::chrono::microseconds duration, bool alertable) {
+  thread_local SleepTimer timer;
+  if (timer.handle) {
+    LARGE_INTEGER due;
+    due.QuadPart = -int64_t(duration.count()) * 10;  // relative, 100 ns units
+    if (SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE)) {
+      return WaitForSingleObjectEx(timer.handle, INFINITE, alertable ? TRUE : FALSE);
+    }
+  }
+  const DWORD ms = DWORD(std::max<int64_t>((duration.count() + 999) / 1000, 1));
+  return SleepEx(ms, alertable ? TRUE : FALSE);
+}
+
+}  // namespace
+
 void Sleep(std::chrono::microseconds duration) {
   if (duration.count() < 100) {
     MaybeYield();
   } else {
-    ::Sleep(static_cast<DWORD>(duration.count() / 1000));
+    SleepFor(duration, false);
   }
 }
 
 SleepResult AlertableSleep(std::chrono::microseconds duration) {
-  if (SleepEx(static_cast<DWORD>(duration.count() / 1000), TRUE) == WAIT_IO_COMPLETION) {
+  // A zero sleep still runs queued APCs, as SleepEx(0, TRUE) does.
+  const DWORD result = duration.count() <= 0 ? SleepEx(0, TRUE) : SleepFor(duration, true);
+  if (result == WAIT_IO_COMPLETION) {
     return SleepResult::kAlerted;
   }
   return SleepResult::kSuccess;

@@ -998,23 +998,27 @@ uint32_t XThread::SelfSuspend() {
 #endif
 
 X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t interval) {
-  int64_t timeout_ticks = interval;
-  uint32_t timeout_ms;
+  // In microseconds: whole milliseconds turned a delay under 1 ms into 0 (a
+  // yield), so a guest thread delaying briefly in a loop spun.
+  const int64_t timeout_ticks = int64_t(interval);
+  int64_t relative_ticks;
   if (timeout_ticks > 0) {
-    // Absolute time, based on January 1, 1601.
-    // TODO(benvanik): convert time to relative time.
-    assert_always();
-    timeout_ms = 0;
-  } else if (timeout_ticks < 0) {
-    // Relative time.
-    timeout_ms = uint32_t(-timeout_ticks / 10000);  // Ticks -> MS
+    // Absolute time (FILETIME, from January 1, 1601): the time left until it.
+    relative_ticks = timeout_ticks - int64_t(chrono::Clock::QueryGuestSystemTime());
   } else {
-    timeout_ms = 0;
+    // Relative time (INT64_MIN, the longest, can't be negated).
+    relative_ticks = timeout_ticks == INT64_MIN ? INT64_MAX : -timeout_ticks;
   }
-  timeout_ms = chrono::Clock::ScaleGuestDurationMillis(timeout_ms);
+  // At most what the millisecond count allowed (~49 days), so the host
+  // sleeps' deadline arithmetic can't overflow.
+  constexpr uint64_t kMaxDelayUs = uint64_t(UINT32_MAX) * 1000;
+  const uint64_t timeout_us = std::min(
+      chrono::Clock::ScaleGuestDurationMicros(
+          relative_ticks > 0 ? (uint64_t(relative_ticks) + 9) / 10 : 0),  // ticks -> us
+      kMaxDelayUs);
   CheckTitleTermination();
   if (alertable) {
-    auto result = rex::thread::AlertableSleep(std::chrono::milliseconds(timeout_ms));
+    auto result = rex::thread::AlertableSleep(std::chrono::microseconds(timeout_us));
     CheckTitleTermination();
     switch (result) {
       default:
@@ -1024,14 +1028,14 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
         return X_STATUS_USER_APC;
     }
   } else {
-    if (timeout_ms == 0) {
+    if (timeout_us == 0) {
       if (priority_ <= rex::thread::ThreadPriority::kBelowNormal) {
         rex::thread::Sleep(std::chrono::microseconds(100));
       } else {
         rex::thread::MaybeYield();
       }
     } else {
-      rex::thread::Sleep(std::chrono::milliseconds(timeout_ms));
+      rex::thread::Sleep(std::chrono::microseconds(timeout_us));
     }
     CheckTitleTermination();
   }
